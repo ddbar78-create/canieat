@@ -1945,17 +1945,17 @@ function showOffAdd(kind,code,name){
 // och ett blockerat svar syns i webbläsaren bara som "Failed to fetch".
 const OFF_HOSTS=["https://se.openfoodfacts.org","https://world.openfoodfacts.org"];
 const offCache=new Map();
-async function offGetAny(path){
+async function offGetAny(path,ms){
   if(offCache.has(path)) return offCache.get(path);
   let last;
   for(const h of OFF_HOSTS){
-    try{const d=await offGet(h+path); offCache.set(path,d); return d}catch(e){last=e}
+    try{const d=await offGet(h+path,ms); offCache.set(path,d); return d}catch(e){last=e}
   }
   throw last;
 }
-async function offGet(url){
+async function offGet(url,ms){
   // Open Food Facts kan hänga när de har driftproblem; ge upp efter 8 sekunder och prova nästa adress
-  const ctl=new AbortController(), tm=setTimeout(()=>ctl.abort(),8000);
+  const ctl=new AbortController(), tm=setTimeout(()=>ctl.abort(),ms||8000);
   let r; try{ r=await fetch(url,{headers:{"Accept":"application/json"},signal:ctl.signal}) } finally{ clearTimeout(tm) }
   if(!r.ok) throw new Error("http "+r.status);
   return r.json();
@@ -2016,6 +2016,17 @@ async function localProduct(code){
   return r?{code,product_name:r[0],brands:r[1],ingredients_text:r[2],allergens_tags:r[3]||[],traces_tags:r[4]||[],_lang:r[5]||"",_local:true}:null;
 }
 function searchLocal(idx,q){
+  const r=searchLocalExact(idx,q); if(r.length) return r;
+  // Sammansatta ord: "jultomte" hittar "tomte", "chokladkaka" hittar "kaka"
+  const toks=norm(q).split(" ").filter(Boolean), last=toks.pop()||"";
+  for(let i=1;last.length-i>=4;i++){
+    const r2=searchLocalExact(idx,[...toks,last.slice(i)].join(" "));
+    if(r2.length){r2.partial=last.slice(i);return r2}
+  }
+  return [];
+}
+const partialNote=(h,q)=>h&&h.partial?"Inget heter \""+q+"\", så här är varor med \""+h.partial+"\". ":"";
+function searchLocalExact(idx,q){
   const toks=norm(q).split(" ").filter(Boolean); if(!toks.length) return [];
   const hits=[];
   for(let i=0;i<idx.items.length;i++){
@@ -2086,18 +2097,18 @@ async function searchInner(q,online){
       const idx=await loadLocalIndex();
       const hits=idx?searchLocal(idx,q):[];
       if(hits.length){
-        st.textContent=(hits.length===25?"Många":hits.length)+" träffar bland svenska varor. Välj produkten:";
+        st.textContent=partialNote(hits,q)+(hits.length===25?"Många":hits.length)+" träffar bland svenska varor. Välj produkten:";
         renderHits(hits.map(it=>({code:it[0],product_name:it[1],brands:it[2],_hasIngr:it[3],_local:true})),q,false);
         return;
       }
     }
     let d=null;
-    try{ d=await offGetAny("/cgi/search.pl?search_simple=1&action=process&json=1&page_size=12&lc=sv&cc=se&search_terms="+encodeURIComponent(q)+"&fields="+OFF_FIELDS) }
+    try{ d=await offGetAny("/cgi/search.pl?search_simple=1&action=process&json=1&page_size=12&lc=sv&cc=se&search_terms="+encodeURIComponent(q)+"&fields="+OFF_FIELDS,20000) }
     catch(e){
       // Open Food Facts svarar inte: visa träffar från appens egen svenska databas i stället
       const idx=await loadLocalIndex(), hits=idx?searchLocal(idx,q):[];
       if(hits.length){
-        st.textContent="Open Food Facts svarar inte just nu, så träffarna kommer från appens egen svenska databas ("+hits.length+(hits.length===25?"+":"")+" st). Välj produkten:";
+        st.textContent=partialNote(hits,q)+"Open Food Facts svarar inte just nu, så träffarna kommer från appens egen svenska databas ("+hits.length+(hits.length===25?"+":"")+" st). Välj produkten:";
         renderHits(hits.map(it=>({code:it[0],product_name:it[1],brands:it[2],_hasIngr:it[3],_local:true})),q,false);
         return;
       }
@@ -2106,7 +2117,7 @@ async function searchInner(q,online){
     const list=(d.products||[]).filter(p=>p.product_name||p.product_name_sv);
     if(!list.length){
       const idx=await loadLocalIndex(), hits=idx?searchLocal(idx,q):[];
-      if(hits.length){st.textContent=hits.length+" träffar bland svenska varor. Välj produkten:";renderHits(hits.map(it=>({code:it[0],product_name:it[1],brands:it[2],_hasIngr:it[3],_local:true})),q,false);return}
+      if(hits.length){st.textContent=partialNote(hits,q)+hits.length+" träffar bland svenska varor. Välj produkten:";renderHits(hits.map(it=>({code:it[0],product_name:it[1],brands:it[2],_hasIngr:it[3],_local:true})),q,false);return}
       st.hidden=true;showOffAdd("nohits");return}
     st.textContent=list.length+" träffar i Open Food Facts. Välj produkten:";
     renderHits(list,q,true);
