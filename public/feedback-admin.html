@@ -32,6 +32,10 @@ p{margin:6px 0 0}
   </div>
   <p id="status" class="meta"></p>
   <div id="list"></div>
+  <h1 style="margin-top:32px">Egna varor</h1>
+  <p class="meta">Ingredienslistor som användare har lagt in för varor som saknas i databasen. Ta bort det som är fel.</p>
+  <p id="pstatus" class="meta"></p>
+  <div id="plist"></div>
 </div>
 <script>
 const KIND={fel_besked:"Fel besked",data:"Fel eller saknad data",ide:"Idé",annat:"Annat"};
@@ -49,7 +53,26 @@ async function load(){
   if(r.status===401){$("status").textContent="Fel nyckel.";return}
   if(r.status===429){$("status").textContent="För många fel försök. Vänta en kvart och försök igen.";return}
   if(r.status===503){const e=(await r.json().catch(()=>({}))).error;$("status").textContent=e==="no_key"?"Nyckeln FEEDBACK_KEY saknas eller är kortare än 8 tecken i Cloudflare.":"Lagringen är inte kopplad ännu (KV-bindningen FEEDBACK saknas).";return}
-  const d=await r.json(); items=d.items||[]; render();
+  const d=await r.json(); items=d.items||[]; render(); loadProducts();
+}
+let prods=[];
+async function loadProducts(){
+  const r=await fetch("api/products?list=1",{headers:{authorization:"Bearer "+$("key").value.trim()}}).catch(()=>null);
+  if(!r||!r.ok){$("pstatus").textContent="Kunde inte hämta egna varor.";return}
+  prods=(await r.json()).items||[]; renderProducts();
+}
+function renderProducts(){
+  $("pstatus").textContent=prods.length+" egna varor";
+  $("plist").innerHTML=prods.map(x=>`<div class="item">
+    <div class="meta"><span>${esc(new Date(x.at).toLocaleString("sv-SE"))}</span><span>${esc(x.code)}</span>${x.prev&&x.prev.length?`<span>${x.prev.length} äldre version${x.prev.length>1?"er":""}</span>`:""}</div>
+    <p><b>${esc(x.name)}</b>${x.brand?" · "+esc(x.brand):""}</p>
+    <pre>${esc(x.ingredients)}</pre>
+    ${(x.prev||[]).map(p=>`<details><summary class="meta">Tidigare (${esc(new Date(p.at).toLocaleDateString("sv-SE"))})</summary><pre>${esc(p.ingredients)}</pre></details>`).join("")}
+    <div class="row" style="margin-top:8px"><button data-code="${esc(x.code)}">Ta bort</button></div></div>`).join("");
+  $("plist").querySelectorAll("button[data-code]").forEach(b=>b.onclick=async()=>{
+    const r=await fetch("api/products?code="+encodeURIComponent(b.dataset.code),{method:"DELETE",headers:{authorization:"Bearer "+$("key").value.trim()}});
+    if(r.ok){prods=prods.filter(x=>x.code!==b.dataset.code);renderProducts()}
+  });
 }
 function render(){
   const f=$("filter").value, list=items.filter(x=>!f||x.kind===f);

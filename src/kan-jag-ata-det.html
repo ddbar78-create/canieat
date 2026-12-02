@@ -262,6 +262,7 @@ mark{border-radius:4px}
 .note{border-top-color:var(--sage)}
 a{color:var(--ink);text-decoration-color:var(--sage);text-underline-offset:3px}
 .small{line-height:1.55}
+.ownbox{border-top:1px solid var(--line);margin-top:10px;padding-top:10px;display:flex;flex-direction:column;gap:6px}
 /* Mat: inköpslista */
 .sitem{border-top:1px solid var(--line);padding-block:10px;display:flex;flex-direction:column;gap:6px}
 .sitem:first-child{border-top:0;padding-top:0}
@@ -1218,7 +1219,7 @@ function renderHistory(){
   history.forEach((h,i)=>{
     const li=document.createElement("li"); const b=document.createElement("button");
     b.innerHTML='<span class="dot '+okStatus(h.status)+'"></span><span>'+esc(h.name||h.text.slice(0,40)+"…")+'</span><time>'+new Date(h.at).toLocaleDateString("sv-SE",{day:"numeric",month:"short"})+'</time>';
-    b.onclick=()=>{$("prodName").value=h.name||"";$("ingredients").value=h.text;$("exampleBadge").hidden=true;currentCode=h.code||null;currentLang=h.lang||null;translatedFrom=null;runCheck(false,true)};
+    b.onclick=()=>{$("prodName").value=h.name||"";$("ingredients").value=h.text;$("offAdd").hidden=true;addCode=null;currentOwn=null;$("exampleBadge").hidden=true;currentCode=h.code||null;currentLang=h.lang||null;translatedFrom=null;runCheck(false,true)};
     li.append(b); ul.append(li);
   });
 }
@@ -1246,8 +1247,10 @@ function runCheck(save=true,auto=false){
   }
   const rc=recallFor(currentCode);
   if(rc) res.findings.unshift({a:{id:"_recall",name:"Återkallad vara",level:"allergi"},kind:"red",words:[],msg:rc.title+" (Livsmedelsverket, "+rc.date+")."});
+  if(currentOwn&&!res.findings.some(f=>f.kind==="red")) res.findings.push({a:{id:"_own",name:"Inlagd av en användare",level:"allergi"},kind:"amber",words:[],msg:"Ingredienserna är inskrivna av någon som använder appen ("+ownDate(currentOwn)+"), inte av tillverkaren. Jämför med förpackningen."});
   res.status=res.findings.some(f=>f.kind==="red")?"red":res.findings.some(f=>f.kind==="amber")?"amber":"green";
   lastCheck={name,text,res,code:currentCode,onList,lang:res.lang};
+  if(addCode&&!$("offAdd").hidden) renderOwnSave(name,text,res.lang);
   renderResult(name,text,res);
   aiSeq++;
   if(auto && sample) aiCheck(); else showAiCheckButton();
@@ -1900,9 +1903,63 @@ const TAG_SV={"en:gluten":"gluten","en:milk":"mjölk","en:eggs":"ägg","en:nuts"
 const tagsSv=tags=>(tags||[]).map(t=>TAG_SV[t]||t.replace(/^[a-z]{2}:/,"").replace(/-/g," ")).filter(Boolean);
 // Länkar till Open Food Facts för att lägga till eller komplettera en vara
 const OFF_SV="https://world-sv.openfoodfacts.org";
+/* ---------- Egna varor ----------
+   Varor som saknas kan läggas in av användarna (fotad eller inskriven ingredienslista).
+   De sparas hos oss (/api/products) och hittas sedan av alla, även när Open Food Facts ligger nere.
+   Uppgifterna kommer inte från tillverkaren, så de ger aldrig helt grönt besked. */
+let addCode=null, currentOwn=null;
+const ownCache=new Map();
+async function ownProduct(code){
+  if(!standalone||!navigator.onLine||!/^\d{8,14}$/.test(code)) return null;
+  if(ownCache.has(code)) return ownCache.get(code);
+  const ctl=new AbortController(), tm=setTimeout(()=>ctl.abort(),4000);
+  try{
+    const r=await fetch("/api/products?code="+code,{signal:ctl.signal,cache:"no-store"});
+    const d=r.ok?await r.json():null;
+    const p=d&&d.product?{code,product_name:d.product.name||"",brands:d.product.brand||"",ingredients_text:d.product.ingredients||"",_lang:d.product.lang||"sv",allergens_tags:[],traces_tags:[],_own:{at:d.product.at}}:null;
+    if(r.ok||r.status===404) ownCache.set(code,p);
+    return p;
+  }catch(e){return null}
+  finally{clearTimeout(tm)}
+}
+const ownDate=o=>o&&o.at?new Date(o.at).toLocaleDateString("sv-SE",{day:"numeric",month:"short",year:"numeric"}):"";
+function ownBoxHtml(kind){
+  if(!standalone) return "";
+  const head=kind==="own"?'<b>Rätta ingredienserna</b>':'<b>Eller lägg in varan direkt här</b>';
+  const body=kind==="own"?'Stämmer inte listan med förpackningen? Fota den med <b>Fota listan</b> eller ändra texten nedan, tryck <b>Kolla</b> och spara igen.'
+    :'Fota ingredienslistan med <b>Fota listan</b> eller skriv av den nedan, skriv varans namn och tryck <b>Kolla</b>. Sedan kan du spara varan, så hittar alla som använder appen den direkt.';
+  return '<div class="ownbox">'+head+'<p class="small">'+body+'</p><div id="ownSave"></div></div>';
+}
+function renderOwnSave(name,text,lang){
+  const el=$("ownSave"); if(!el||!addCode) return;
+  if(currentOwn){el.innerHTML="";return}  // knappen visas först när texten har ändrats
+  el.innerHTML='<button class="btn primary" id="ownSaveBtn">Spara '+esc(addCode)+' för alla i appen</button>'
+    +'<p class="small muted">Spara bara om texten stämmer med förpackningen. Inget om dig eller din profil sparas.</p>';
+  $("ownSaveBtn").onclick=async()=>{
+    const nm=$("prodName").value.trim();
+    if(!nm||/\(exempel\)/i.test(nm)){el.querySelector("p").textContent="Skriv varans namn i rutan ovanför ingredienserna först.";$("prodName").focus();return}
+    const b=$("ownSaveBtn"); b.disabled=true; b.textContent="Sparar …";
+    try{
+      const r=await fetch("/api/products",{method:"POST",headers:{"content-type":"application/json"},
+        body:JSON.stringify({code:addCode,name:nm.split(" – ")[0],brand:nm.split(" – ")[1]||"",ingredients:$("ingredients").value.trim(),lang:lang||"sv",website:""})});
+      const d=await r.json().catch(()=>({}));
+      if(!r.ok) throw new Error(d.error||r.status);
+      ownCache.delete(addCode);
+      el.innerHTML='<p><b>✓ Sparad.</b> Nu hittar alla i appen varan när de skannar '+esc(addCode)+'.</p>';
+    }catch(e){
+      const m=String(e.message);
+      b.disabled=false; b.textContent="Spara "+addCode+" för alla i appen";
+      el.querySelector("p").textContent=m==="rate_limited"||m==="daily_limit"?"Många varor har sparats i dag. Försök igen i morgon."
+        :m==="bad_code"?"Streckkoden verkar inte stämma. Skanna varan igen."
+        :m==="too_short"?"Ingredienslistan är för kort."
+        :"Det gick inte att spara just nu. Kontrollera uppkopplingen och försök igen.";
+    }
+  };
+}
 function showOffAdd(kind,code,name){
   const box=$("offAdd"); box.hidden=false;
   const c=code?encodeURIComponent(code):"";
+  addCode=(kind==="missing"||kind==="noingredients"||kind==="own"||kind==="down")&&/^\d{8,14}$/.test(String(code||""))?String(code):null;
   let h="";
   if(kind==="missing"){
     h='<b>Varan finns inte i databasen än</b>'+
@@ -1910,6 +1967,10 @@ function showOffAdd(kind,code,name){
       '<ol><li>Logga in eller skapa ett gratis konto hos Open Food Facts.</li><li>Fota framsidan och ingredienslistan.</li><li>Skriv av ingredienserna och bocka i allergener.</li></ol>'+
       '<a class="btn primary" target="_blank" rel="noopener" href="'+OFF_SV+'/cgi/product.pl?type=search_or_add&action=process&code='+c+'">Lägg till '+esc(code)+' i Open Food Facts</a>'+
       '<p class="small muted">Snabbast är deras gratisapp: skanna streckkoden och fota, så läser den av texten åt dig.</p>';
+  }else if(kind==="down"){
+    h='<b>Varan hittades inte</b><p class="small">Den finns inte i appens egen databas, och Open Food Facts svarar inte just nu (felet ligger hos dem, inte i appen).</p>';
+  }else if(kind==="own"){
+    h='<p class="small">Ingredienserna är inlagda av någon som använder appen'+(name?' ('+esc(name)+')':'')+', inte av tillverkaren.</p>';
   }else if(kind==="noingredients"){
     h='<b>Ingredienserna saknas för '+esc(name||"varan")+'</b>'+
       '<p class="small">Fyll i dem i Open Food Facts så fungerar kontrollen nästa gång. Skriv av listan i rutan nedan så länge.</p>'+
@@ -1921,6 +1982,9 @@ function showOffAdd(kind,code,name){
   }else if(kind==="found"){
     h='<p class="small">Fel eller saknas något? <a target="_blank" rel="noopener" href="'+OFF_SV+'/cgi/product.pl?type=edit&code='+c+'">Rätta varan i Open Food Facts</a>.</p>';
   }
+  if(addCode) h+=ownBoxHtml(kind);
+  // Exempeltexten ska inte råka sparas som varans ingredienser
+  if(addCode&&!$("exampleBadge").hidden){$("ingredients").value="";$("prodName").value="";$("exampleBadge").hidden=true;$("result").hidden=true}
   box.innerHTML=h;
   box.style.background = kind==="found" ? "transparent" : "";
   box.style.padding = kind==="found" ? "0" : "";
@@ -1964,10 +2028,10 @@ function useProduct(p){
   let t=productText(p);
   currentLang=p.ingredients_text_sv?"sv":(p._lang||p.lang||null); translatedFrom=null;
   const name=[p.product_name_sv||p.product_name,p.brands].filter(Boolean).join(" – ");
-  $("prodName").value=name; $("exampleBadge").hidden=true; currentCode=p.code||null;
+  $("prodName").value=name; $("exampleBadge").hidden=true; currentCode=p.code||null; currentOwn=p._own||null;
   const st=$("searchStatus");
   if(!t){$("ingredients").value="";st.hidden=true;$("result").hidden=true;showOffAdd("noingredients",p.code,name);return}
-  if(p.code) showOffAdd("found",p.code,name);
+  if(p._own) showOffAdd("own",p.code,ownDate(p._own)); else if(p.code) showOffAdd("found",p.code,name);
   $("ingredients").value=t;
   st.hidden=true;
   runCheck(true,true);
@@ -2033,6 +2097,8 @@ async function getProduct(code){
     }catch(e){}
   }
   if(local&&(local.ingredients_text||local.allergens_tags.length)) return local;
+  const own=await ownProduct(code);
+  if(own){ if(local&&!own.product_name) own.product_name=local.product_name; return own; }
   try{const d=await offGetAny("/api/v2/product/"+code+".json?fields="+OFF_FIELDS); if(d.status===1&&d.product) return d.product}
   catch(e){if(!local) throw e}
   return local;
@@ -2070,7 +2136,7 @@ async function searchProducts(q,online){
 async function searchInner(q,online){
   const st=$("searchStatus"), ul=$("searchResults");
   q=q.trim();
-  st.hidden=false; st.innerHTML='<span class="spinner"></span> Söker…'; ul.innerHTML=""; $("offAdd").hidden=true;
+  st.hidden=false; st.innerHTML='<span class="spinner"></span> Söker…'; ul.innerHTML=""; $("offAdd").hidden=true; addCode=null;
   try{
     if(/^\d{8,14}$/.test(q)){
       const p=await getProduct(q);
@@ -2106,6 +2172,7 @@ async function searchInner(q,online){
     st.textContent=list.length+" träffar i Open Food Facts. Välj produkten:";
     renderHits(list,q,true);
   }catch(e){
+    if(/^\d{8,14}$/.test(q)&&standalone){st.hidden=true;showOffAdd("down",q);return}
     st.textContent=/^\d{8,14}$/.test(q)
       ? "Varan finns inte i appens egen databas, och Open Food Facts svarar inte just nu (felet ligger hos dem, inte i appen). Försök igen om en stund, eller läs förpackningen."
       : "Open Food Facts svarar inte just nu och appens egen databas hittade inget. Prova ett annat sökord eller skanna streckkoden.";
@@ -2602,7 +2669,7 @@ async function checkSavedChanges(){
   b.innerHTML='<b>'+(h.status==="green"?"En sparad vara har fått ny ingredienslista":"En sparad säker vara passar kanske inte längre")+'</b>'+
     '<p>'+esc(h.x.name)+(h.names.length?' innehåller nu: '+esc(h.names.join(", ")):' har ändrats men ser fortfarande bra ut.')+(show.length>1?' ('+(show.length-1)+' till)':'')+'</p>'+
     '<div class="row"><button class="btn primary" id="chgOpen">Visa varan</button><button class="btn" id="chgOk">Jag har sett det</button></div>';
-  $("chgOpen").onclick=()=>{$("prodName").value=h.x.name;$("ingredients").value=h.now;$("exampleBadge").hidden=true;currentCode=h.x.code;currentLang=null;translatedFrom=null;runCheck(false,false);$("result").scrollIntoView({behavior:"smooth",block:"start"})};
+  $("chgOpen").onclick=()=>{$("prodName").value=h.x.name;$("ingredients").value=h.now;$("offAdd").hidden=true;addCode=null;currentOwn=null;$("exampleBadge").hidden=true;currentCode=h.x.code;currentLang=null;translatedFrom=null;runCheck(false,false);$("result").scrollIntoView({behavior:"smooth",block:"start"})};
   $("chgOk").onclick=()=>{for(const y of show) seen[y.x.key]=norm(y.now);store.set("kjad.changeSeen",seen);
     // uppdatera den sparade texten så att samma ändring inte varnar igen
     for(const y of show){const it=lists.safe.find(z=>z.key===y.x.key); if(it) it.text=y.now}
@@ -2816,7 +2883,7 @@ function renderLists(){
     const row=document.createElement("div"); row.className="item";
     row.innerHTML='<span class="dot '+(listTab==="safe"?"green":"red")+'"></span>';
     const o=document.createElement("button"); o.className="open"; o.textContent=x.name;
-    o.onclick=()=>{$("prodName").value=x.name;$("ingredients").value=x.text;$("exampleBadge").hidden=true;currentCode=x.code;currentLang=null;translatedFrom=null;runCheck(false,false);$("result").scrollIntoView({behavior:"smooth",block:"start"})};
+    o.onclick=()=>{$("prodName").value=x.name;$("ingredients").value=x.text;$("offAdd").hidden=true;addCode=null;currentOwn=null;$("exampleBadge").hidden=true;currentCode=x.code;currentLang=null;translatedFrom=null;runCheck(false,false);$("result").scrollIntoView({behavior:"smooth",block:"start"})};
     const rm=document.createElement("button"); rm.className="rm"; rm.textContent="Ta bort"; rm.setAttribute("aria-label","Ta bort "+x.name);
     rm.onclick=()=>{lists[listTab]=lists[listTab].filter(y=>y.key!==x.key);store.set("kjad.lists",lists);renderLists()};
     row.append(o,rm); box.append(row);
@@ -2870,7 +2937,7 @@ async function checkRecallBanner(){
 /* ---------- Start ---------- */
 
 $("prodName").value=EXAMPLE.name; $("ingredients").value=EXAMPLE.text;
-$("ingredients").addEventListener("input",()=>{$("exampleBadge").hidden=true;currentCode=null;currentLang=null;translatedFrom=null});
+$("ingredients").addEventListener("input",()=>{$("exampleBadge").hidden=true;currentCode=null;currentOwn=null;currentLang=null;translatedFrom=null});
 $("prodName").addEventListener("input",()=>{$("exampleBadge").hidden=true});
 $("checkBtn").onclick=()=>runCheck(true,true);
 if(activeWho!=="me"&&activeWho!=="all"&&!others.some(o=>o.id===activeWho)) activeWho="me";

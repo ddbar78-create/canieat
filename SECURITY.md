@@ -30,6 +30,13 @@ Appen ger besked om mat för personer med allergier. Fel besked kan vara farligt
 - Tar bara emot anrop från appens egen webbplats, med storleksgränser och högst 300 rader
 - Skriver bara till KV när något ändrats, och listan raderas efter 120 dagar utan ändringar
 
+## Egna varor (`functions/api/products.js`)
+
+- Användare kan lägga in ingredienser för varor som saknas; uppgiften visas alltid som inlagd av en användare och ger aldrig helt grönt besked
+- Giltig streckkod krävs, storleksgränser på alla fält
+- Högst 20 sparningar per IP-adress och dygn, högst 300 per dygn totalt
+- De tre senaste versionerna sparas; ägaren kan se och ta bort varor på `/feedback-admin` med `FEEDBACK_KEY`
+
 ## Skydd i GitHub
 
 - GitHub Actions är låsta till exakta versioner (commit-hash) och har bara de behörigheter de behöver
