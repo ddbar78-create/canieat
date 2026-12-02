@@ -1700,7 +1700,7 @@ function renderShop(){
 async function shopFind(id){
   const x=shop.find(y=>y.id===id), el=$("sf-"+id); if(!x||!el) return;
   const q=shopQuery(x.t);
-  el.innerHTML='<p class="small muted"><span class="spinner"></span> Letar bland svenska varor …</p>';
+  el.innerHTML='<p class="small muted"><span class="spinner"></span> Letar bland varor i Sverige och Norden …</p>';
   const idx=await loadLocalIndex();
   if(!idx){el.innerHTML='<p class="small muted">Varudatabasen gick inte att ladda. Kontrollera anslutningen.</p>';return}
   // Inga träffar? Prova utan "mjölkfri"/"glutenfritt" och sist bara det sista ordet
@@ -2001,7 +2001,7 @@ function loadLocalIndex(){
     .then(d=>{
       if(!d||!Array.isArray(d.items)) return null;
       d.keys=d.items.map(it=>norm(it[1]+" "+it[2])); localIdx=d;
-      $("dbInfo").textContent="Varudatabasen: "+d.n.toLocaleString("sv-SE")+" svenska varor, uppdaterad "+d.updated+".";
+      $("dbInfo").textContent="Varudatabasen: "+d.n.toLocaleString("sv-SE")+" varor från Sverige och Norden, uppdaterad "+d.updated+".";
       return d;
     })
     .catch(()=>{localIdxPromise=null;return null});
@@ -2033,7 +2033,7 @@ function searchLocalExact(idx,q){
     const k=idx.keys[i];
     if(toks.every(t=>k.includes(t))){
       const it=idx.items[i], nm=norm(it[1]);
-      hits.push([(it[3]?0:100)+(nm.startsWith(toks[0])?0:10)+Math.min(nm.length,60)/100,it]);
+      hits.push([(it[3]?0:100)+(it[4]?5:0)+(nm.startsWith(toks[0])?0:10)+Math.min(nm.length,60)/100,it]);
     }
   }
   hits.sort((a,b)=>a[0]-b[0]);
@@ -2097,7 +2097,7 @@ async function searchInner(q,online){
       const idx=await loadLocalIndex();
       const hits=idx?searchLocal(idx,q):[];
       if(hits.length){
-        st.textContent=partialNote(hits,q)+(hits.length===25?"Många":hits.length)+" träffar bland svenska varor. Välj produkten:";
+        st.textContent=partialNote(hits,q)+(hits.length===25?"Många":hits.length)+" träffar bland varor i Sverige och Norden. Välj produkten:";
         renderHits(hits.map(it=>({code:it[0],product_name:it[1],brands:it[2],_hasIngr:it[3],_local:true})),q,false);
         return;
       }
@@ -2117,7 +2117,7 @@ async function searchInner(q,online){
     const list=(d.products||[]).filter(p=>p.product_name||p.product_name_sv);
     if(!list.length){
       const idx=await loadLocalIndex(), hits=idx?searchLocal(idx,q):[];
-      if(hits.length){st.textContent=partialNote(hits,q)+hits.length+" träffar bland svenska varor. Välj produkten:";renderHits(hits.map(it=>({code:it[0],product_name:it[1],brands:it[2],_hasIngr:it[3],_local:true})),q,false);return}
+      if(hits.length){st.textContent=partialNote(hits,q)+hits.length+" träffar bland varor i Sverige och Norden. Välj produkten:";renderHits(hits.map(it=>({code:it[0],product_name:it[1],brands:it[2],_hasIngr:it[3],_local:true})),q,false);return}
       st.hidden=true;showOffAdd("nohits");return}
     st.textContent=list.length+" träffar i Open Food Facts. Välj produkten:";
     renderHits(list,q,true);

@@ -31,6 +31,10 @@ PARQUET_URL = "https://huggingface.co/datasets/openfoodfacts/product-database/re
 CSV_URL = "https://static.openfoodfacts.org/data/en.openfoodfacts.org.products.csv.gz"
 UA = "KanJagAtaDet/1.0 (https://github.com/ddbar78-create/canieat)"
 COUNTRY = "en:sweden"
+# Varor från grannländerna tas med om de har ingredienser: mycket säljs i hela Norden,
+# och då behöver appen inte fråga Open Food Facts direkt när de har driftproblem.
+NORDIC = ("en:norway", "en:denmark", "en:finland")
+MAX_NORDIC = int(os.environ.get("MAX_NORDIC", "80000"))
 MAX_NAME = 90
 MAX_INGR = 1500
 MIN_PRODUCTS = int(os.environ.get("MIN_PRODUCTS", "100"))
@@ -97,7 +101,13 @@ def read_parquet(path, status):
     if "code" not in cols or "countries_tags" not in cols:
         raise RuntimeError("Parquet saknar code eller countries_tags")
     ct = cols["countries_tags"]
-    where = "list_contains(countries_tags, 'en:sweden')" if ct.endswith("[]") else "countries_tags LIKE '%en:sweden%'"
+    allc = (COUNTRY,) + NORDIC
+    if ct.endswith("[]"):
+        where = "list_has_any(countries_tags, [" + ", ".join(f"'{c}'" for c in allc) + "])"
+        is_se = "list_contains(countries_tags, 'en:sweden')"
+    else:
+        where = "(" + " OR ".join(f"countries_tags LIKE '%{c}%'" for c in allc) + ")"
+        is_se = "countries_tags LIKE '%en:sweden%'"
     n_sv, n_main, n_lang = multilang("product_name")
     i_sv, i_main, i_lang = multilang("ingredients_text")
     lang = "lang" if "lang" in cols else "NULL"
@@ -107,17 +117,17 @@ def read_parquet(path, status):
     tr = "traces_tags" if "traces_tags" in cols else "NULL"
     sql = f"""
       SELECT CAST(code AS VARCHAR), {n_sv}, {n_main}, {i_sv}, {i_main},
-             coalesce({lang}, {i_lang}, {n_lang}), {brands_x}, {al}, {tr}
+             coalesce({lang}, {i_lang}, {n_lang}), {brands_x}, {al}, {tr}, {is_se}
       FROM {src} WHERE {where}"""
     rows = con.execute(sql).fetchall()
     status["rows_matched"] = len(rows)
-    for code, nsv, nmain, isv, imain, lg, brand, a, t in rows:
+    for code, nsv, nmain, isv, imain, lg, brand, a, t, se in rows:
         name = nsv or nmain
         if isv:
             ingr, ilang = isv, "sv"
         else:
             ingr, ilang = imain, (lg or "")
-        yield code, name, brand, ingr, ilang, tags(a), tags(t)
+        yield code, name, brand, ingr, ilang, tags(a), tags(t), bool(se)
 
 
 # ---------- Källa 2: CSV (bara huvudspråket) ----------
@@ -148,10 +158,11 @@ def read_csv(path, status):
         if len(row) <= need:
             continue
         countries = row[c["country"]].lower()
-        if COUNTRY not in countries and "sweden" not in countries:
+        se = COUNTRY in countries or "sweden" in countries
+        if not se and not any(x in countries for x in NORDIC + ("norway", "denmark", "finland")):
             continue
         yield (row[c["code"]], get(row, "name"), get(row, "brand"), get(row, "ingr"),
-               get(row, "lang"), tags(get(row, "al")), tags(get(row, "tr")))
+               get(row, "lang"), tags(get(row, "al")), tags(get(row, "tr")), se)
     status["rows_scanned"] = n
 
 
@@ -167,18 +178,25 @@ def write_json(path, data):
 
 def collect(records):
     index, shards, langs = [], {}, Counter()
-    seen = set()
-    for code, name, brand, ingr, lang, al, tr in records:
+    seen, nordic = set(), 0
+    for code, name, brand, ingr, lang, al, tr, se in records:
         code = str(code or "").strip()
         name = clean(name, MAX_NAME)
         if not code.isdigit() or len(code) < 8 or not name or code in seen:
             continue
         seen.add(code)
         ingr = clean(ingr, MAX_INGR)
+        # Grannländernas varor bara med ingredienser, och högst MAX_NORDIC stycken
+        if not se:
+            if not ingr or nordic >= MAX_NORDIC:
+                seen.discard(code)
+                continue
+            nordic += 1
         lang = str(lang or "")[:5] if ingr else ""
         if ingr:
             langs[lang or "?"] += 1
-        index.append([code, name, clean(brand, 60), 1 if (ingr or al) else 0])
+        # Femte fältet (1) markerar en vara från grannländerna, så att svenska varor visas först
+        index.append([code, name, clean(brand, 60), 1 if (ingr or al) else 0] + ([] if se else [1]))
         shards.setdefault(code[-2:].zfill(2), {})[code] = [name, clean(brand, 60), ingr, al, tr, lang]
     return index, shards, langs
 
@@ -245,7 +263,7 @@ def main():
                     path = path or download(CSV_URL, os.path.join(tmpdir, "food.csv.gz"))
                     index, shards, langs = collect(read_csv(path, status))
                 if len(index) < MIN_PRODUCTS:
-                    raise RuntimeError(f"För få svenska varor ({len(index)})")
+                    raise RuntimeError(f"För få varor ({len(index)})")
                 status["source"] = kind
                 break
             except Exception as e:
@@ -277,6 +295,7 @@ def main():
         write_json(os.path.join(out, "se-index.json"),
                    {"v": 2, "updated": status["updated"], "n": len(index), "items": index})
         status.update(ok=True, products=len(index), with_ingredients=sum(r[3] for r in index),
+                      swedish=sum(1 for r in index if len(r) < 5), nordic=sum(1 for r in index if len(r) > 4),
                       ingredient_languages=dict(langs.most_common(12)))
     except Exception as e:  # skriv alltid status så att felet syns i repot
         status["error"] = f"{type(e).__name__}: {e}"
