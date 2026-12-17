@@ -1,13 +1,21 @@
 {
 "v": 1,
-"updated": "2026-12-16",
+"updated": "2026-12-17",
 "source": "https://www.livsmedelsverket.se/rss/rss-aterkallanden",
 "status": {
 "ok": true,
-"feed_items": 0,
-"added": 0
+"feed_items": 1,
+"added": 1
 },
 "items": [
+{
+"title": "RIFY och NK Ost vitost återkallas - risk för salmonella",
+"link": "https://www.livsmedelsverket.se/om-oss/press/aterkallanden/rify-och-nk-ost-vitostar-aterkallas---risk-for-salmonella/",
+"desc": "Vitost av märket RIFY och NK Ost återkallas som en försiktighetsåtgärd eftersom det finns risk för förekomst av salmonella. Återkallandet gäller ost med bäst före-datum efter den 1 september 2026. Den som har kvar sådan ost ska slänga den i hushållssoporna.",
+"date": "2026-12-16",
+"eans": [],
+"eans_checked": true
+},
 {
 "title": "Coop återkallar fryst röd chili - kan innehålla kadmium",
 "link": "https://www.livsmedelsverket.se/om-oss/press/aterkallanden/coop-aterkallar-fryst-rod-chili---kan-innehalla-kadmium/",
