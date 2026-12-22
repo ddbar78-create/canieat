@@ -1,13 +1,29 @@
 {
 "v": 1,
-"updated": "2026-12-21",
+"updated": "2026-12-22",
 "source": "https://www.livsmedelsverket.se/rss/rss-aterkallanden",
 "status": {
 "ok": true,
-"feed_items": 1,
-"added": 0
+"feed_items": 3,
+"added": 2
 },
 "items": [
+{
+"title": "Nyhléns Hugosons återkallar ”Baguette kyckling” - kan innehålla räkor",
+"link": "https://www.livsmedelsverket.se/om-oss/press/aterkallanden/nyhlens-hugosons-aterkallar-baguette-kyckling---kan-innehalla-rakor/",
+"desc": "Nyhléns Hugosons återkallar ”Baguette kyckling”. Vissa förpackningar kan innehålla räkor som är en allergen.",
+"date": "2026-12-21",
+"eans": [],
+"eans_checked": true
+},
+{
+"title": "Andersson & Tillman  återkallar Kalvsylta i bit 300 gram - kan innehålla listeria",
+"link": "https://www.livsmedelsverket.se/om-oss/press/aterkallanden/andersson--tillman--aterkallar-kalvsylta-i-bit-300-gram---kan-innehalla-listeria/",
+"desc": "Andersson & Tillman återkallar Kalvsylta i bit 300 gram eftersom den kan innehålla listeria.",
+"date": "2026-12-21",
+"eans": [],
+"eans_checked": true
+},
 {
 "title": "RIFY och NK Ost vitost återkallas - risk för salmonella",
 "link": "https://www.livsmedelsverket.se/om-oss/press/aterkallanden/rify-och-nk-ost-vitostar-aterkallas---risk-for-salmonella/",
